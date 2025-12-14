@@ -26,8 +26,8 @@ import { ThemedView } from "@/components/ThemedView";
 import { ThemedText } from "@/components/ThemedText";
 import { Button } from "@/components/Button";
 import { useTheme } from "@/hooks/useTheme";
-import { Spacing, BorderRadius, Typography } from "@/constants/theme";
-import { RootStackParamList, LevelConfig } from "@/navigation/RootStackNavigator";
+import { Spacing, BorderRadius } from "@/constants/theme";
+import { RootStackParamList } from "@/navigation/RootStackNavigator";
 import { useGameStore, GameResult } from "@/store/gameStore";
 
 type GameRouteProp = RouteProp<RootStackParamList, "Game">;
@@ -36,6 +36,7 @@ interface GuessEntry {
   guess: number;
   feedback: string;
   distance?: number;
+  color?: string;
 }
 
 function generateTarget(min: number, max: number): number {
@@ -48,6 +49,48 @@ function getTemperatureFeedback(distance: number, range: number): { text: string
   if (ratio < 0.15) return { text: "Warm", color: "#F59E0B" };
   if (ratio < 0.3) return { text: "Cool", color: "#3B82F6" };
   return { text: "Cold", color: "#60A5FA" };
+}
+
+function getMastermindFeedback(guess: number, target: number, range: number): { text: string; colors: string[] } {
+  const distance = Math.abs(guess - target);
+  const ratio = distance / range;
+  const colors: string[] = [];
+  
+  if (ratio < 0.02) {
+    colors.push("#10B981", "#10B981", "#10B981");
+    return { text: "Perfect position!", colors };
+  } else if (ratio < 0.1) {
+    colors.push("#10B981", "#10B981", "#F59E0B");
+    return { text: "Very close!", colors };
+  } else if (ratio < 0.2) {
+    colors.push("#10B981", "#F59E0B", "#F59E0B");
+    return { text: "Getting warmer", colors };
+  } else if (ratio < 0.4) {
+    colors.push("#F59E0B", "#F59E0B", "#EF4444");
+    return { text: "Partially right", colors };
+  } else {
+    colors.push("#EF4444", "#EF4444", "#EF4444");
+    return { text: "Way off", colors };
+  }
+}
+
+const WHEEL_OPTIONS = [
+  { text: "No bonus", weight: 30 },
+  { text: "Range hint", weight: 25 },
+  { text: "Hot/Cold hint", weight: 20 },
+  { text: "Parity hint", weight: 15 },
+  { text: "Extra attempt", weight: 10 },
+];
+
+function spinWheel(): string {
+  const totalWeight = WHEEL_OPTIONS.reduce((sum, opt) => sum + opt.weight, 0);
+  let random = Math.random() * totalWeight;
+  
+  for (const option of WHEEL_OPTIONS) {
+    random -= option.weight;
+    if (random <= 0) return option.text;
+  }
+  return WHEEL_OPTIONS[0].text;
 }
 
 export default function GameScreen() {
@@ -69,6 +112,14 @@ export default function GameScreen() {
   const [lieUsed, setLieUsed] = useState(false);
   const [lieIndex, setLieIndex] = useState(-1);
   const [movingDirection, setMovingDirection] = useState(Math.random() > 0.5 ? 1 : -1);
+  const [dynamicMaxAttempts, setDynamicMaxAttempts] = useState(level.maxAttempts);
+  const [simonPattern, setSimonPattern] = useState<number[]>([]);
+  const [simonIndex, setSimonIndex] = useState(0);
+  const [mines, setMines] = useState<number[]>([]);
+  const [wheelBonus, setWheelBonus] = useState<string | null>(null);
+  const [hangmanLives, setHangmanLives] = useState(6);
+  const [bustThreshold, setBustThreshold] = useState<number | null>(null);
+  const [mastermindColors, setMastermindColors] = useState<string[]>([]);
 
   const targetRef = useRef(generateTarget(level.range[0], level.range[1]));
   const inputRef = useRef<TextInput>(null);
@@ -89,7 +140,29 @@ export default function GameScreen() {
     if (level.twist === "deception") {
       setLieIndex(Math.floor(Math.random() * 8) + 1);
     }
-  }, [level.twist]);
+    if (level.twist === "simon") {
+      const pattern = Array.from({ length: 4 }, () => 
+        Math.floor(Math.random() * 4) + 1
+      );
+      setSimonPattern(pattern);
+    }
+    if (level.twist === "minesweeper") {
+      const range = level.range[1] - level.range[0];
+      const numMines = Math.floor(range * 0.1);
+      const mineSet = new Set<number>();
+      while (mineSet.size < numMines) {
+        const mine = generateTarget(level.range[0], level.range[1]);
+        if (mine !== targetRef.current) {
+          mineSet.add(mine);
+        }
+      }
+      setMines(Array.from(mineSet));
+    }
+    if (level.twist === "blackjack") {
+      const buffer = Math.floor((level.range[1] - targetRef.current) * 0.3);
+      setBustThreshold(targetRef.current + buffer);
+    }
+  }, [level.twist, level.range]);
 
   useEffect(() => {
     if (level.timeLimit && !gameOver) {
@@ -115,7 +188,7 @@ export default function GameScreen() {
 
       const timeElapsed = (Date.now() - startTime) / 1000;
       const attempts = guessHistory.length + (won ? 1 : 0);
-      const maxAttempts = level.maxAttempts ?? attempts;
+      const maxAttempts = dynamicMaxAttempts ?? attempts;
       const efficiency = won
         ? Math.round(((maxAttempts - attempts + 1) / maxAttempts) * 100)
         : 0;
@@ -136,7 +209,7 @@ export default function GameScreen() {
         navigation.replace("PostGame", { result, level });
       }, 500);
     },
-    [guessHistory, level, navigation, completeLevel, startTime]
+    [guessHistory, level, navigation, completeLevel, startTime, dynamicMaxAttempts]
   );
 
   const triggerHaptic = useCallback(
@@ -178,6 +251,7 @@ export default function GameScreen() {
     const range = level.range[1] - level.range[0];
     let feedbackText = "";
     let color = theme.text;
+    let entryColor: string | undefined;
 
     const attemptNumber = guessHistory.length + 1;
 
@@ -318,12 +392,143 @@ export default function GameScreen() {
         }
         break;
 
+      case "simon":
+        if (guess === target) {
+          feedbackText = "Correct!";
+          color = theme.success;
+        } else {
+          if (simonIndex < simonPattern.length) {
+            const expectedDigit = simonPattern[simonIndex];
+            const guessLastDigit = guess % 10;
+            if (guessLastDigit === expectedDigit) {
+              setSimonIndex(simonIndex + 1);
+              feedbackText = `Pattern ${simonIndex + 1}/4 matched! ${guess < target ? "Too low" : "Too high"}`;
+            } else {
+              feedbackText = guess < target ? "Too low" : "Too high";
+            }
+          } else {
+            feedbackText = `Bonus hint: within ${Math.ceil(distance / 5) * 5}! ${guess < target ? "Go higher" : "Go lower"}`;
+          }
+          color = theme.info;
+        }
+        break;
+
+      case "mastermind":
+        if (guess === target) {
+          feedbackText = "Correct!";
+          color = theme.success;
+          setMastermindColors(["#10B981", "#10B981", "#10B981"]);
+        } else {
+          const mm = getMastermindFeedback(guess, target, range);
+          feedbackText = mm.text;
+          setMastermindColors(mm.colors);
+          entryColor = mm.colors[0];
+          color = mm.colors[0];
+        }
+        break;
+
+      case "hangman":
+        if (guess === target) {
+          feedbackText = "Correct! You survived!";
+          color = theme.success;
+        } else {
+          const newLives = hangmanLives - 1;
+          setHangmanLives(newLives);
+          if (newLives <= 0) {
+            feedbackText = "Game Over!";
+            color = theme.error;
+            setTimeout(() => handleGameOver(false), 500);
+          } else {
+            feedbackText = `${newLives} lives left. ${guess < target ? "Too low" : "Too high"}`;
+            color = theme.warning;
+          }
+        }
+        break;
+
+      case "blackjack":
+        if (guess === target) {
+          feedbackText = "Blackjack! Perfect!";
+          color = theme.success;
+        } else if (bustThreshold && guess > bustThreshold) {
+          feedbackText = "BUST! You went too high!";
+          color = theme.error;
+          setTimeout(() => handleGameOver(false), 500);
+        } else if (guess > target) {
+          feedbackText = "Risky! Getting close to bust...";
+          color = theme.warning;
+        } else {
+          const gap = target - guess;
+          if (gap < 10) {
+            feedbackText = "Hot hand! Very close!";
+            color = theme.success;
+          } else {
+            feedbackText = "Safe. Go higher.";
+            color = theme.info;
+          }
+        }
+        break;
+
+      case "minesweeper":
+        if (guess === target) {
+          feedbackText = "Safe! You found it!";
+          color = theme.success;
+        } else if (mines.includes(guess)) {
+          feedbackText = "BOOM! You hit a mine!";
+          color = theme.error;
+          setTimeout(() => handleGameOver(false), 500);
+        } else {
+          const nearbyMines = mines.filter(m => Math.abs(m - guess) <= 10).length;
+          if (nearbyMines > 0) {
+            feedbackText = `${nearbyMines} mine${nearbyMines > 1 ? "s" : ""} nearby! ${guess < target ? "↑" : "↓"}`;
+            color = theme.warning;
+          } else {
+            feedbackText = `Clear zone. ${guess < target ? "Go higher" : "Go lower"}`;
+            color = theme.info;
+          }
+        }
+        break;
+
+      case "wheel":
+        if (guess === target) {
+          feedbackText = "Correct!";
+          color = theme.success;
+        } else {
+          const bonus = spinWheel();
+          setWheelBonus(bonus);
+          let bonusText = "";
+          
+          switch (bonus) {
+            case "Range hint":
+              const third = Math.floor(range / 3);
+              if (target <= level.range[0] + third) bonusText = " (lower third)";
+              else if (target >= level.range[1] - third) bonusText = " (upper third)";
+              else bonusText = " (middle third)";
+              break;
+            case "Hot/Cold hint":
+              bonusText = distance < 15 ? " (HOT!)" : distance < 30 ? " (warm)" : " (cold)";
+              break;
+            case "Parity hint":
+              bonusText = target % 2 === 0 ? " (target is even)" : " (target is odd)";
+              break;
+            case "Extra attempt":
+              if (dynamicMaxAttempts) {
+                setDynamicMaxAttempts(dynamicMaxAttempts + 1);
+              }
+              bonusText = " (+1 attempt!)";
+              break;
+          }
+          
+          feedbackText = `${guess < target ? "Too low" : "Too high"}${bonusText}`;
+          color = theme.info;
+        }
+        break;
+
       default:
         feedbackText = guess === target ? "Correct!" : guess < target ? "Too low" : "Too high";
         color = guess === target ? theme.success : theme.info;
     }
 
-    const entry: GuessEntry = { guess, feedback: feedbackText, distance };
+    const entry: GuessEntry = { guess, feedback: feedbackText, distance, color: entryColor };
     setGuessHistory((prev) => [entry, ...prev]);
     setFeedback(feedbackText);
     setFeedbackColor(color);
@@ -347,11 +552,11 @@ export default function GameScreen() {
         );
       }
 
-      if (level.maxAttempts && guessHistory.length + 1 >= level.maxAttempts) {
+      if (dynamicMaxAttempts && guessHistory.length + 1 >= dynamicMaxAttempts) {
         handleGameOver(false);
       }
     }
-  }, [input, level, guessHistory, theme, reverseRevealed, lieUsed, lieIndex, movingDirection, triggerHaptic, handleGameOver, shakeValue, pulseValue]);
+  }, [input, level, guessHistory, theme, reverseRevealed, lieUsed, lieIndex, movingDirection, triggerHaptic, handleGameOver, shakeValue, pulseValue, simonIndex, simonPattern, hangmanLives, bustThreshold, mines, dynamicMaxAttempts]);
 
   const handleBack = () => {
     if (guessHistory.length > 0 && !gameOver) {
@@ -365,7 +570,7 @@ export default function GameScreen() {
   };
 
   const attemptsUsed = guessHistory.length;
-  const attemptsLeft = level.maxAttempts ? level.maxAttempts - attemptsUsed : null;
+  const attemptsLeft = dynamicMaxAttempts ? dynamicMaxAttempts - attemptsUsed : null;
 
   return (
     <ThemedView style={styles.container}>
@@ -374,7 +579,7 @@ export default function GameScreen() {
           <Feather name="x" size={24} color={theme.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <ThemedText type="h4">Level {level.id}: {level.name}</ThemedText>
+          <ThemedText type="h4" numberOfLines={1}>Level {level.id}: {level.name}</ThemedText>
         </View>
         <View style={styles.headerRight}>
           {level.timeLimit ? (
@@ -413,6 +618,32 @@ export default function GameScreen() {
             Revelation: Feedback was inverted!
           </ThemedText>
         </Animated.View>
+      ) : null}
+
+      {level.twist === "hangman" ? (
+        <View style={[styles.warningBanner, { backgroundColor: theme.error + "20" }]}>
+          <Feather name="heart" size={16} color={theme.error} />
+          <ThemedText type="small" style={{ color: theme.error }}>
+            Lives remaining: {hangmanLives}
+          </ThemedText>
+        </View>
+      ) : null}
+
+      {level.twist === "simon" && simonPattern.length > 0 ? (
+        <View style={[styles.warningBanner, { backgroundColor: theme.primary + "20" }]}>
+          <Feather name="repeat" size={16} color={theme.primary} />
+          <ThemedText type="small" style={{ color: theme.primary }}>
+            Pattern: {simonPattern.join(" - ")} (match last digit)
+          </ThemedText>
+        </View>
+      ) : null}
+
+      {level.twist === "mastermind" && mastermindColors.length > 0 ? (
+        <View style={[styles.mastermindPegs]}>
+          {mastermindColors.map((c, i) => (
+            <View key={i} style={[styles.peg, { backgroundColor: c }]} />
+          ))}
+        </View>
       ) : null}
 
       <View style={styles.mainContent}>
@@ -491,7 +722,7 @@ export default function GameScreen() {
               <ThemedText type="body" style={{ fontWeight: "600" }}>
                 {entry.guess}
               </ThemedText>
-              <ThemedText type="small" style={{ color: theme.textSecondary }}>
+              <ThemedText type="small" style={{ color: entry.color || theme.textSecondary }}>
                 {entry.feedback}
               </ThemedText>
             </View>
@@ -516,6 +747,7 @@ const styles = StyleSheet.create({
   headerCenter: {
     flex: 1,
     alignItems: "center",
+    paddingHorizontal: Spacing.sm,
   },
   headerRight: {
     minWidth: 60,
@@ -543,6 +775,17 @@ const styles = StyleSheet.create({
     marginHorizontal: Spacing.xl,
     marginBottom: Spacing.md,
     borderRadius: BorderRadius.md,
+  },
+  mastermindPegs: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  peg: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
   },
   mainContent: {
     flex: 1,

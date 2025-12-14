@@ -15,46 +15,70 @@ import { RootStackParamList } from "@/navigation/RootStackNavigator";
 
 type PostGameRouteProp = RouteProp<RootStackParamList, "PostGame">;
 
-const LEVEL_INSIGHTS: Record<number, { why: string; tip: string }> = {
-  1: {
+const TWIST_INSIGHTS: Record<string, { why: string; tip: string }> = {
+  standard: {
     why: "This baseline level has no constraints to test your understanding of the basic mechanics.",
     tip: "Binary search is your friend: always guess the middle of the remaining range.",
   },
-  2: {
+  distance: {
     why: "Precision mode forces you to think in terms of distance rather than direction.",
     tip: "Use the distance feedback to narrow down systematically. Each guess should halve your uncertainty.",
   },
-  3: {
+  temperature: {
     why: "Without direction hints, you must detect patterns in temperature changes.",
     tip: "Track whether feedback gets hotter or colder to infer direction. Two guesses reveal a lot.",
   },
-  4: {
-    why: "With 256 possibilities and only 8 guesses, random guessing fails 100% of the time.",
-    tip: "Binary search solves this perfectly: 2^8 = 256. Start at 128, then 64 or 192, etc.",
+  binary: {
+    why: "With many possibilities and limited guesses, random guessing fails completely.",
+    tip: "Binary search solves this perfectly. Start at the middle, then go half each time.",
   },
-  5: {
+  reverse: {
     why: "Inverted feedback tests your ability to adapt when assumptions break.",
     tip: "Once revealed, mentally flip every feedback. The first 3 guesses gather intel.",
   },
-  6: {
+  silent: {
     why: "No information except correct/incorrect is extreme information starvation.",
     tip: "Binary search still works, but you need perfect execution with no margin for error.",
   },
-  7: {
+  moving: {
     why: "A moving target breaks all static strategies and rewards observation.",
     tip: "Notice the pattern: the target moves consistently. Predict where it will be, not where it was.",
   },
-  8: {
+  deception: {
     why: "One lie creates doubt in all feedback. You must detect the anomaly.",
     tip: "Cross-reference feedback. If one response contradicts the pattern, it's likely the lie.",
   },
-  9: {
+  timed: {
     why: "Time pressure forces speed-accuracy tradeoffs and tests decision-making under stress.",
     tip: "Don't overthink. Quick binary search is better than slow perfect analysis.",
   },
-  10: {
+  adaptive: {
     why: "The adaptive AI actively resists your strategy, making patterns temporary.",
     tip: "Vary your approach. Unpredictability beats consistency when facing an adaptive opponent.",
+  },
+  simon: {
+    why: "Memory and pattern matching add a layer beyond simple number guessing.",
+    tip: "Memorize the pattern first. Use the bonus hints wisely once you've matched all digits.",
+  },
+  mastermind: {
+    why: "Color-coded feedback requires interpreting multiple signals simultaneously.",
+    tip: "Green means very close. Use the color progression to triangulate the target.",
+  },
+  hangman: {
+    why: "Limited lives create tension and punish careless guessing.",
+    tip: "Each guess matters. Use binary search to minimize wrong attempts.",
+  },
+  blackjack: {
+    why: "The risk of busting creates asymmetric decision-making.",
+    tip: "Approach from below cautiously. Going over is fatal, but playing too safe won't win.",
+  },
+  minesweeper: {
+    why: "Hidden dangers add risk assessment to the guessing strategy.",
+    tip: "Pay attention to mine warnings. They tell you which areas are dangerous.",
+  },
+  wheel: {
+    why: "Random bonuses add an element of luck to skill-based gameplay.",
+    tip: "Use parity and range hints strategically. They can dramatically narrow your search.",
   },
 };
 
@@ -65,24 +89,24 @@ export default function PostGameScreen() {
   const route = useRoute<PostGameRouteProp>();
   const { result, level } = route.params;
 
-  const insight = LEVEL_INSIGHTS[level.id] ?? { why: "", tip: "" };
+  const insight = TWIST_INSIGHTS[level.twist] ?? {
+    why: "This procedurally generated level combined multiple mechanics in unexpected ways.",
+    tip: "Stay adaptable. Generated levels reward flexible thinking and quick pattern recognition.",
+  };
 
   const handleRetry = () => {
     navigation.replace("Game", { level });
   };
 
   const handleNext = () => {
-    if (result.won && level.id < 10) {
-      const nextLevel = { ...level, id: level.id + 1 };
-      navigation.replace("Game", { level: nextLevel });
-    } else {
-      navigation.navigate("Main");
-    }
+    navigation.navigate("Main");
   };
 
   const handleClose = () => {
     navigation.navigate("Main");
   };
+
+  const isGenerated = "isGenerated" in level && level.isGenerated;
 
   return (
     <ThemedView style={styles.container}>
@@ -122,6 +146,14 @@ export default function PostGameScreen() {
           <ThemedText type="body" style={{ color: theme.textSecondary }}>
             The number was {result.targetNumber}
           </ThemedText>
+          {isGenerated ? (
+            <View style={[styles.generatedTag, { backgroundColor: theme.secondary + "20" }]}>
+              <Feather name="zap" size={12} color={theme.secondary} />
+              <ThemedText type="small" style={{ color: theme.secondary }}>
+                Generated Level
+              </ThemedText>
+            </View>
+          ) : null}
         </Animated.View>
 
         <Animated.View entering={FadeInDown.delay(200)} style={styles.statsGrid}>
@@ -201,11 +233,7 @@ export default function PostGameScreen() {
           <Button onPress={handleRetry} style={styles.secondaryButton}>
             Retry Level
           </Button>
-          {result.won && level.id < 10 ? (
-            <Button onPress={handleNext}>Next Level</Button>
-          ) : (
-            <Button onPress={handleClose}>Back to Levels</Button>
-          )}
+          <Button onPress={handleNext}>Back to Levels</Button>
         </View>
       </ScrollView>
     </ThemedView>
@@ -240,6 +268,15 @@ const styles = StyleSheet.create({
   },
   resultTitle: {
     marginBottom: Spacing.xs,
+  },
+  generatedTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs,
+    borderRadius: BorderRadius.full,
+    marginTop: Spacing.md,
   },
   statsGrid: {
     flexDirection: "row",
